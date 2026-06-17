@@ -4461,9 +4461,6 @@ class PathFinderRouter:
             # Full-graph routing with owner-aware bitmap filtering
             if use_portals and hasattr(self.solver, 'gpu_solver') and self.solver.gpu_solver:
                 try:
-                    import numpy as np
-                    import cupy as cp
-
                     # Check if costs are on GPU
                     costs_on_gpu = hasattr(costs, 'device')
 
@@ -5807,6 +5804,100 @@ class PathFinderRouter:
     def get_provisional_geometry(self):
         """Get provisional geometry for GUI feedback (always available)"""
         return self._provisional_geometry
+
+    @property
+    def graph_state(self):
+        """Property to check if graph has been initialized (for backward compatibility)"""
+        return self.graph
+
+    def smoke_route(self, board: Board) -> Tuple[bool, int, int]:
+        """
+        Quick test routing of the first few nets to verify routing pipeline.
+
+        Args:
+            board: The PCB board with nets to route
+
+        Returns:
+            Tuple of (success: bool, num_tracks: int, num_vias: int)
+        """
+        logger.info("=== Starting smoke route test ===")
+
+        # Get first 5 nets (or fewer if less available)
+        test_nets = board.nets[:5] if len(board.nets) >= 5 else board.nets
+
+        if not test_nets:
+            logger.warning("No nets available for smoke route test")
+            return False, 0, 0
+
+        logger.info(f"Smoke routing {len(test_nets)} nets")
+
+        try:
+            # Route the test nets
+            result = self.route_multiple_nets(test_nets)
+
+            # Generate geometry
+            num_tracks, num_vias = self.emit_geometry(board)
+
+            success = num_tracks > 0
+            logger.info(f"Smoke route {'SUCCESS' if success else 'FAILED'}: {num_tracks} tracks, {num_vias} vias")
+
+            return success, num_tracks, num_vias
+
+        except Exception as e:
+            logger.exception("Smoke route failed with exception")
+            return False, 0, 0
+
+    def _analyze_lattice_connectivity(self):
+        """
+        Analyze lattice connectivity using BFS to find connected components.
+        Sets self._comp (component labels) and self._giant_label (largest component).
+        """
+        logger.info("Analyzing lattice connectivity...")
+
+        if not self.graph or not self.lattice:
+            logger.warning("Graph or lattice not initialized")
+            self._comp = np.array([])
+            self._giant_label = -1
+            return
+
+        N = self.lattice.num_nodes
+        self._comp = np.full(N, -1, dtype=np.int32)  # -1 = unvisited
+        component_label = 0
+        component_sizes = []
+
+        # BFS to find all connected components
+        for start_node in range(N):
+            if self._comp[start_node] >= 0:
+                continue  # Already visited
+
+            # Start new component
+            queue = [start_node]
+            self._comp[start_node] = component_label
+            component_size = 1
+
+            while queue:
+                node = queue.pop(0)
+                # Get neighbors from graph
+                start_idx = self.graph.indptr[node]
+                end_idx = self.graph.indptr[node + 1]
+
+                for idx in range(start_idx, end_idx):
+                    neighbor = self.graph.indices[idx]
+                    if self._comp[neighbor] < 0:  # Unvisited
+                        self._comp[neighbor] = component_label
+                        component_size += 1
+                        queue.append(neighbor)
+
+            component_sizes.append((component_label, component_size))
+            component_label += 1
+
+        # Find giant component (largest)
+        if component_sizes:
+            self._giant_label, giant_size = max(component_sizes, key=lambda x: x[1])
+            logger.info(f"Found {len(component_sizes)} components, giant has {giant_size} nodes ({giant_size/N:.1%})")
+        else:
+            self._giant_label = -1
+            logger.warning("No connected components found")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

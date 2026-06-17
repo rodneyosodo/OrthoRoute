@@ -2421,11 +2421,11 @@ class OrthoRouteMainWindow(QMainWindow):
 
             if hasattr(pf, '_comp') and hasattr(pf, '_giant_label'):
                 giant_size = sum(1 for comp in pf._comp if comp == pf._giant_label)
-                giant_ratio = giant_size / len(pf._comp) if pf._comp else 0
+                giant_ratio = giant_size / len(pf._comp) if len(pf._comp) > 0 else 0
             else:
                 pf._analyze_lattice_connectivity()
                 giant_size = sum(1 for comp in pf._comp if comp == pf._giant_label)
-                giant_ratio = giant_size / len(pf._comp) if pf._comp else 0
+                giant_ratio = giant_size / len(pf._comp) if len(pf._comp) > 0 else 0
 
             # Report results
             self.log_to_gui(f"✓ Lattice nodes: {lattice_count}", "SUCCESS")
@@ -2494,12 +2494,16 @@ class OrthoRouteMainWindow(QMainWindow):
             self._set_ui_busy(False)
 
     def _create_synthetic_board(self):
-        """Create a 20x20x3 synthetic board with 10 nets for testing"""
+        """Create a 20x20x6 synthetic board with 10 nets for testing"""
         from ...domain.models.board import Board, Net, Pad, Component, Coordinate
         import random
 
-        board = Board(id="synthetic", name="Synthetic Test Board 20x20x3")
+        board = Board(id="synthetic", name="Synthetic Test Board 20x20x6")
         board.nets = []
+
+        # Set layer count to 6 (F.Cu, 4 inner layers, B.Cu) so routing layers exist
+        board.layer_count = 6
+        board.layers = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
 
         # Create 10 test nets, each with 2 pads
         for net_id in range(10):
@@ -2523,7 +2527,7 @@ class OrthoRouteMainWindow(QMainWindow):
 
             board.nets.append(net)
 
-        self.log_to_gui(f"Created synthetic board: {len(board.nets)} nets, 20x20mm", "INFO")
+        self.log_to_gui(f"Created synthetic board: {len(board.nets)} nets, 20x20mm, {board.layer_count} layers", "INFO")
         return board
 
     def commit_routes(self):
